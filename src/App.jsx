@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { flushSync } from 'react-dom'
-import { CLASSES, TEACHERS, SECTIONS, PATTERNS, DEMO } from './data.js'
+import { CLASSES, TEACHERS, SECTIONS, PATTERNS, DEMO, LESSONS } from './data.js'
 
 const KEY = 'teachmate-v2'
 const EMPTY = { lessons: [], questions: [], papers: [], assignments: [], submissions: [] }
@@ -73,44 +73,47 @@ function Shell({ who, out, nav, children }) {
 }
 
 function Student({ cls, data, setData, out }) {
+  const [studentName, setStudentName] = useState('')
   const [active, setActive] = useState(null)
   const [answers, setAnswers] = useState({})
-  const [name, setName] = useState('')
-  const assignments = (data.assignments || []).filter(a => a.cls === cls)
+  const [message, setMessage] = useState('')
+  const assigned = (data.assignments || []).filter(a => a.cls === cls)
   const submit = () => {
-    if (!name.trim()) return alert('Enter your name first.')
-    const submission = { id: Date.now(), assignmentId: active.id, cls, studentName: name.trim(), answers, submittedAt: new Date().toISOString(), status: 'Submitted' }
-    setData({ ...data, submissions: [...(data.submissions || []), submission] })
-    setActive(null); setAnswers({}); alert('Your answers have been submitted.')
+    if (!studentName.trim()) return setMessage('Enter your name before submitting.')
+    const record = { id: Date.now(), assignmentId: active.id, cls, studentName: studentName.trim(), answers, submittedAt: new Date().toISOString() }
+    setData({ ...data, submissions: [record, ...(data.submissions || [])] })
+    setMessage('Your answers have been submitted.')
+    setActive(null); setAnswers({})
   }
   return (
     <Shell who={`${cls} student`} out={out}>
-      <h1>{cls} student area</h1>
-      {!active ? <>
-        <div className="card yellow"><h2>Assigned tests</h2>
-          {!assignments.length ? <p>No tests have been assigned to this class yet.</p> : assignments.map(a =>
-            <div className="line" key={a.id}><div><b>{a.subject}: {a.lesson}</b><p>{a.items.length} questions · {a.totalMarks} marks</p></div>
-              <button className="primary" onClick={() => { setActive(a); setAnswers({}) }}>Start test</button></div>
-          )}
-        </div>
-      </> : <>
-        <button onClick={() => setActive(null)}>Back</button>
-        <div className="card"><h2>{active.subject}: {active.lesson}</h2>
-          <label>Student name<input value={name} onChange={e => setName(e.target.value)} placeholder="Enter your name" /></label>
-          {active.items.map((q,i) => <label key={i}>{i+1}. {q.q} ({q.marks} marks)
-            <textarea value={answers[i] || ''} onChange={e => setAnswers({ ...answers, [i]: e.target.value })} /></label>
-          )}
-          <button className="primary" onClick={submit}>Submit answers</button>
-        </div>
+      <h1>{cls} assessments</h1>
+      <div className="card"><label>Your name<input value={studentName} onChange={e => setStudentName(e.target.value)} placeholder="Enter your name" /></label></div>
+      {message && <p className="toast">{message}</p>}
+      {active ? <div className="card">
+        <button onClick={() => setActive(null)}>Back to assessments</button>
+        <h2>{active.subject}: {active.lesson}</h2>
+        <p>{active.items.reduce((n, q) => n + q.marks, 0)} marks</p>
+        {active.items.map((q, i) => <label key={`${q.id}-${i}`}>{i + 1}. {q.q} ({q.marks} marks)
+          <textarea value={answers[i] || ''} onChange={e => setAnswers({ ...answers, [i]: e.target.value })} rows={2} />
+        </label>)}
+        <button className="primary" onClick={submit}>Submit assessment</button>
+      </div> : <>
+        {!assigned.length && <div className="card yellow"><p>No assessments have been assigned to {cls} yet.</p></div>}
+        {assigned.map(a => <div className="card line" key={a.id}>
+          <div><b>{a.subject}: {a.lesson}</b><p>{a.items.length} questions · {a.items.reduce((n, q) => n + q.marks, 0)} marks</p></div>
+          <button className="primary" onClick={() => { setActive(a); setAnswers({}); setMessage('') }}>Open assessment</button>
+        </div>)}
       </>}
     </Shell>
   )
 }
+
 function Teacher({ teacher, data, setData, out, error }) {
   const [view, setView] = useState('classes')
   const [cls, setCls] = useState(null)
   const [subject, setSubject] = useState(teacher.subjects[0])
-  const [lesson, setLesson] = useState(DEMO[teacher.subjects[0]].lesson)
+  const [lesson, setLesson] = useState(LESSONS[teacher.subjects[0]][0].title)
   const [level, setLevel] = useState('Mixed')
   const [total, setTotal] = useState('25')
   const [paper, setPaper] = useState(null)
@@ -120,15 +123,16 @@ function Teacher({ teacher, data, setData, out, error }) {
   const [msg, setMsg] = useState('')
   const [key, setKey] = useState(false)
 
-  const demo = DEMO[subject]
+  const subjectLessons = LESSONS[subject] || []
   const mine = data.lessons.filter(l => l.cls === cls && l.subject === subject)
-  const lessons = [demo.lesson, ...mine.map(l => l.name)]
-  const notes = lesson === demo.lesson ? demo.notes : mine.find(l => l.name === lesson)?.notes
+  const lessons = [...subjectLessons.map(l => l.title), ...mine.map(l => l.name)]
+  const selectedLesson = subjectLessons.find(l => l.title === lesson) || mine.find(l => l.name === lesson)
+  const notes = selectedLesson?.notes
   const tag = `${cls}|${subject}|${lesson}`
-  const bank = [...(lesson === demo.lesson ? demo.questions : []), ...data.questions.filter(q => q.tag === tag)]
+  const bank = [...(selectedLesson?.questions || []), ...data.questions.filter(q => q.tag === tag)]
   const reset = () => { setPaper(null); setSeen([]); setSwapAt(null); setEditAt(null); setMsg('') }
   const go = v => { setView(v); reset(); if (v === 'classes') setCls(null) }
-  const chooseSubject = s => { setSubject(s); setLesson(DEMO[s].lesson); reset() }
+  const chooseSubject = s => { setSubject(s); setLesson(LESSONS[s][0].title); reset() }
 
   const create = () => {
     const notesOut = []
@@ -153,6 +157,12 @@ function Teacher({ teacher, data, setData, out, error }) {
     setMsg('Approved and saved to My papers.')
   }
   const print = withKey => { flushSync(() => setKey(withKey)); window.print() }
+  const assign = () => {
+    if (!paper?.approved) return setMsg('Approve the assessment before assigning it.')
+    const assignment = { ...paper, id: Date.now(), assignedAt: new Date().toISOString() }
+    setData({ ...data, assignments: [assignment, ...(data.assignments || [])] })
+    setMsg(`Assessment assigned to ${paper.cls}. Students can see it after logging in to that class.`)
+  }
   const backup = () => {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
@@ -170,11 +180,14 @@ function Teacher({ teacher, data, setData, out, error }) {
   }
 
   const mineList = data.papers.filter(p => teacher.subjects.includes(p.subject) && teacher.classes.includes(p.cls))
+  const teacherSubmissions = (data.submissions || []).map(submission => ({
+    ...submission, assignment: (data.assignments || []).find(a => a.id === submission.assignmentId)
+  })).filter(item => item.assignment && teacher.subjects.includes(item.assignment.subject) && teacher.classes.includes(item.cls))
   const total_ = paper?.items.reduce((s, q) => s + q.marks, 0)
   const nav = <nav>
     <button className={view === 'classes' ? 'on' : ''} onClick={() => go('classes')}>My classes</button>
     <button className={view === 'papers' ? 'on' : ''} onClick={() => go('papers')}>My papers ({mineList.length})</button>
-    <button className={view === 'results' ? 'on' : ''} onClick={() => go('results')}>Evaluation ({(data.submissions || []).length})</button>
+    <button className={view === 'submissions' ? 'on' : ''} onClick={() => go('submissions')}>Student submissions ({teacherSubmissions.length})</button>
     <button onClick={backup}>Download backup</button>
     <label className="file">Restore backup<input type="file" accept=".json" onChange={restore} /></label>
   </nav>
@@ -199,6 +212,9 @@ function Teacher({ teacher, data, setData, out, error }) {
               <Select label="Difficulty" value={level} options={['Easy', 'Mixed', 'Hard']} onChange={setLevel} />
               <Select label="Marks" value={total} options={Object.keys(PATTERNS)} onChange={setTotal} />
             </div>
+            <div className="lesson-picks">
+              {lessons.map(title => <button key={title} className={lesson === title ? 'lesson-selected' : ''} onClick={() => { setLesson(title); reset() }}>{title}</button>)}
+            </div>
             <p className="notes">{notes}</p>
             <button className="primary" onClick={create}>{paper ? 'Try another paper' : 'Create paper'}</button>
           </div>
@@ -213,18 +229,6 @@ function Teacher({ teacher, data, setData, out, error }) {
         </div>
       </>}
 
-      {view === 'results' && <div className="noprint">
-        <h1>Student submissions</h1>
-        {!(data.submissions || []).length && <p>No student submissions yet.</p>}
-        {(data.submissions || []).map(sub => {
-          const assigned = (data.assignments || []).find(a => a.id === sub.assignmentId)
-          if (!assigned || !teacher.subjects.includes(assigned.subject) || !teacher.classes.includes(assigned.cls)) return null
-          return <SubmissionReview key={sub.id} submission={sub} assignment={assigned} onSave={score => {
-            setData({ ...data, submissions: data.submissions.map(x => x.id === sub.id ? { ...x, score, status: 'Evaluated' } : x) })
-          }} />
-        })}
-      </div>}
-
       {view === 'papers' && <div className="noprint">
         <h1>My papers</h1>
         {!mineList.length && <p>No papers yet. Approve a paper and it will appear here.</p>}
@@ -233,6 +237,28 @@ function Teacher({ teacher, data, setData, out, error }) {
           <div><button onClick={() => { setPaper(p); setMsg('') }}>Open</button>
             <button onClick={() => { if (confirm('Delete this paper?')) { setData({ ...data, papers: data.papers.filter(x => x.id !== p.id) }); setPaper(null) } }}>Delete</button></div>
         </div>)}
+      </div>}
+
+      {view === 'submissions' && <div className="noprint">
+        <h1>Student submissions</h1>
+        <p>Review answers submitted by students in your classes.</p>
+        {!teacherSubmissions.length && <div className="card yellow"><p>No student submissions yet. Once students submit an assigned assessment, their work will appear here.</p></div>}
+        {teacherSubmissions.map(submission => {
+          const assignment = submission.assignment
+          return <details className="card" key={submission.id}>
+            <summary>
+              <b>{submission.studentName}</b> — {submission.cls} · {assignment.subject}: {assignment.lesson}
+              <p>Submitted: {new Date(submission.submittedAt).toLocaleString()} · {assignment.items.length} questions</p>
+            </summary>
+            <div className="submission-review">
+              {assignment.items.map((question, index) => <div className="card" key={`${question.id}-${index}`}>
+                <b>Q{index + 1}. {question.q} ({question.marks} marks)</b>
+                <p><strong>Student's answer:</strong> {submission.answers?.[index]?.trim() || 'Not answered'}</p>
+                <p><strong>Answer key:</strong> {question.a}</p>
+              </div>)}
+            </div>
+          </details>
+        })}
       </div>}
 
       {paper && <section className="sheet">
@@ -259,15 +285,10 @@ function Teacher({ teacher, data, setData, out, error }) {
         <div className="noprint">
           {!paper.approved ? <button className="primary" onClick={approve}>Approve paper</button> : <>
             <button className="primary" onClick={() => print(false)}>Print student paper</button>
-            <button className="primary" onClick={() => print(true)}>Print with answers</button>
+            <button className="primary" onClick={() => print(true)}>Print answer key</button>
             {view === 'classes' && <button onClick={() => setPaper({ ...paper, approved: false })}>Edit again</button>}
           </>}
-          <button onClick={() => {
-            if (!paper.approved) return setMsg('Approve the paper before assigning it.')
-            const assignment = { ...paper, id: Date.now(), assignedAt: new Date().toISOString(), totalMarks: paper.items.reduce((sum,q) => sum + q.marks, 0) }
-            setData({ ...data, assignments: [...(data.assignments || []), assignment] })
-            setMsg(`Test assigned to ${paper.cls}. Students can see it in Student login.`)
-          }}>Assign to {paper.cls}</button>
+          <button onClick={assign}>Assign to students</button>
         </div>
       </section>}
     </Shell>
@@ -296,21 +317,4 @@ function AddLesson({ onAdd }) {
     <label>Lesson notes<textarea value={text} onChange={e => setText(e.target.value)} /></label>
     <button disabled={!name.trim()} onClick={() => { onAdd(name.trim(), text.trim()); setName(''); setText('') }}>Save lesson</button>
   </details>
-}
-
-
-function SubmissionReview({ submission, assignment, onSave }) {
-  const [score, setScore] = useState(submission.score ?? '')
-  return <div className="card">
-    <div className="line"><div><b>{submission.studentName} · {submission.cls}</b><p>{assignment.subject}: {assignment.lesson} · {submission.status}</p></div>
-      <span>{assignment.totalMarks} marks</span></div>
-    {assignment.items.map((q,i) => <div key={i} className="notes">
-      <b>{i+1}. {q.q}</b><p>Student answer: {submission.answers[i] || 'Not answered'}</p>
-      <p>Expected answer: {q.a}</p>
-    </div>)}
-    <label>Marks awarded (out of {assignment.totalMarks})
-      <input type="number" min="0" max={assignment.totalMarks} value={score} onChange={e => setScore(e.target.value)} />
-    </label>
-    <button className="primary" disabled={score === '' || +score < 0 || +score > assignment.totalMarks} onClick={() => onSave(+score)}>Save evaluation</button>
-  </div>
 }
